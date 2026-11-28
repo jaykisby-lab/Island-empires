@@ -1,0 +1,200 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Island Empire</title>
+<style>
+*{box-sizing:border-box;touch-action:none}
+body{margin:0;background:#233c30;color:#fff1cf;font-family:system-ui;overflow:hidden}
+#game{height:100dvh;display:flex;flex-direction:column;padding:8px;max-width:850px;margin:auto}
+h2{text-align:center;color:#ffda85;margin:2px}
+#hud,#quest{background:#385545;border-radius:8px;padding:8px;font-size:12px}
+canvas{width:100%;flex:1;min-height:0;border-radius:10px;object-fit:fill}
+#controls{display:flex;justify-content:space-between;align-items:center;padding:8px 18px}
+#joy{width:116px;height:116px;background:#56765b;border:3px solid #a7bd99;border-radius:50%;position:relative}
+#knob{position:absolute;width:48px;height:48px;left:31px;top:31px;border-radius:50%;background:#d5dfbd;pointer-events:none}
+button{background:#a67b38;color:white;border:2px solid #e8c989;border-radius:12px;padding:12px;font-weight:bold}
+#act{width:85px;height:85px;border-radius:50%}
+#msg{text-align:center;font-size:12px;padding:4px;min-height:25px}
+#panel{display:none;position:fixed;inset:15% 8% auto;background:#f4e5c4;color:#3b382a;padding:18px;border-radius:15px;max-height:70vh;overflow:auto;touch-action:pan-y}
+#panel button{display:block;width:100%;margin:7px 0}
+</style>
+</head>
+<body>
+<div id="game">
+<h2>ISLAND EMPIRE</h2>
+<div id="hud"></div>
+<canvas id="world"></canvas>
+<div id="msg">Find the village elder.</div>
+<div id="controls">
+<div id="joy"><div id="knob"></div></div>
+<div><button id="heal">Potion</button>
+<button id="act">Interact</button></div>
+</div>
+<div id="quest"></div>
+</div>
+<div id="panel"></div>
+<script>
+const $=id=>document.getElementById(id);
+const c=$('world'),g=c.getContext('2d');
+let s={coins:25,hp:100,energy:100,day:1,xp:0,wood:0,stone:0,iron:0,wheat:0,fish:0,weapon:0,tool:1,potions:3,kills:0,keys:[],chief:false,chest:false,mission:false,workers:0,mine:false,plant:0};
+try{Object.assign(s,JSON.parse(localStorage.getItem('island61'))||{})}catch(e){}
+let p={x:450,y:420},area='village',vx=0,vy=0,modal=false,camX=0,camY=0,scale=1,cool=0,tick=0;
+const weapons=[['Wooden sword',10,0,1],['Iron sword',25,75,2],['Battle axe',45,180,5],['Golden sword',65,350,10],['Crystal sword',100,650,20],['Legendary sword',200,1500,30]];
+const buildings=[
+['Elder',350,130,'#ad9759'],
+['Cottage',350,280,'#b96850'],
+['Market',560,280,'#548da5'],
+['Blacksmith',560,510,'#99704a'],
+['Workers lodge',160,350,'#88769e'],
+['Farm',340,560,'#ab8650'],
+['Fishing dock',350,710,'#9c7651'],
+['Mine',130,140,'#777e77'],
+['Adventure boat',760,420,'#a47b4a']];
+const keys=[{x:290,y:180},{x:570,y:610},{x:800,y:180}];
+const nodes=[],enemies=[];
+let seed=74;
+function rnd(){seed=seed*16807%2147483647;return seed/2147483647}
+for(let a of ['village','forest','mine']){
+for(let i=0;i<55;i++){
+let x=100+rnd()*740,y=100+rnd()*610;
+if(a==='village'&&buildings.some(b=>Math.hypot(x-b[1],y-b[2])<85))continue;
+nodes.push({x,y,area:a,type:a==='mine'?'iron':i%4?'wood':'stone',hp:3,dead:0});
+}}
+for(let i=0;i<10;i++)enemies.push({x:240+rnd()*570,y:120+rnd()*570,hp:30,max:30,dead:0,cd:0});
+enemies.push({x:840,y:480,hp:150,max:150,boss:true,dead:0,cd:0});
+function save(){try{localStorage.setItem('island61',JSON.stringify(s))}catch(e){}}
+function level(){return 1+Math.floor(s.xp/100)}
+function maxhp(){return 100+(level()-1)*10}
+function msg(t){$('msg').textContent=t}
+function dist(a,b){return Math.hypot(a.x-b.x,a.y-b.y)}
+function menu(title,text,opts){
+modal=true;vx=vy=0;
+let el=$('panel');el.replaceChildren();
+let h=document.createElement('h2');h.textContent=title;h.style.color='#403829';el.append(h);
+let q=document.createElement('p');q.textContent=text;el.append(q);
+for(let [name,fn] of [...opts,['Close',close]]){
+let b=document.createElement('button');b.textContent=name;b.onclick=fn;el.append(b)}
+el.style.display='block';
+}
+function close(){modal=false;$('panel').style.display='none';save()}
+function travel(a){area=a;p={x:a==='village'?700:110,y:420};close()}
+function buy(cost,fn){if(s.coins<cost)return msg('Not enough coins');s.coins-=cost;fn();save();close()}
+function building(b){
+switch(b[0]){
+case 'Elder':
+menu('Village elder',s.chest?'You recovered the green crystal!':'Recover the ancient crystal. Defeat ten goblins, collect three keys and defeat their chief.',[['Accept mission',()=>{s.mission=true;close();msg('Travel to the adventure boat.')}]]);break;
+case 'Cottage':
+menu('Your cottage','Rest and restore health and energy.',[['Sleep',()=>{s.day++;s.hp=maxhp();s.energy=100;close();msg('Good morning! Progress saved.')}]]);break;
+case 'Market':
+menu('Market','Sell your resources or buy potions.',[
+['Sell all resources',()=>{for(let [k,v] of Object.entries({wood:3,stone:5,iron:12,wheat:8,fish:10})){s.coins+=s[k]*v;s[k]=0}close()}],
+['Buy potion - 20 coins',()=>buy(20,()=>s.potions++)]]);break;
+case 'Blacksmith':
+menu('Blacksmith','Upgrade your tools and weapons.',[
+['Upgrade pickaxe - '+s.tool*50,()=>buy(s.tool*50,()=>s.tool++)],
+...weapons.slice(1).map((w,i)=>[w[0]+' - '+w[2]+' coins',()=>{if(level()<w[3])return msg('Level '+w[3]+' required');if(s.weapon>=i+1)return msg('Already upgraded');buy(w[2],()=>s.weapon=i+1)}])]);break;
+case 'Workers lodge':
+menu('Workers lodge','Workers collect wood automatically.',[['Hire worker - '+(200+s.workers*150),()=>buy(200+s.workers*150,()=>s.workers++)]]);break;
+case 'Farm':
+menu('Farm','Grow and harvest wheat.',[[s.plant?'Harvest wheat':'Plant wheat - 5 coins',()=>{if(!s.plant)return buy(5,()=>s.plant=Date.now());if(Date.now()-s.plant<15000)return msg('Still growing');s.wheat+=6;s.plant=0;close()}]]);break;
+case 'Fishing dock':
+if(s.energy<3)return msg('Rest first');s.energy-=3;s.fish++;msg('Caught a fish!');break;
+case 'Mine':
+if(s.mine)travel('mine');else menu('Mine','Unlock iron deposits.',[['Unlock - 150 coins',()=>buy(150,()=>{s.mine=true;travel('mine')})]]);break;
+case 'Adventure boat':
+if(!s.mission)return msg('Speak to the elder first');
+menu('Adventure boat','Choose your destination.',[['Goblin Forest',()=>travel('forest')]]);break;
+}}
+function nearby(){
+if(area==='forest'){
+let e=enemies.find(e=>!e.dead&&!(e.boss&&s.chief)&&dist(e,p)<65);
+if(e)return {name:'Attack',fn:()=>attack(e)};
+for(let i=0;i<3;i++)if(!s.keys.includes(i)&&dist(keys[i],p)<48)return{name:'Collect key',fn:()=>{s.keys.push(i);msg('Golden key found!');save()}};
+if(dist(p,{x:850,y:620})<60)return{name:'Open chest',fn:chest};
+}
+if(area!=='village'&&p.x<145)return{name:'Return',fn:()=>travel('village')};
+if(area==='village'){
+let b=buildings.find(b=>Math.hypot(p.x-b[1],p.y-b[2]-25)<65);
+if(b)return{name:b[0],fn:()=>building(b)};
+}
+let n=nodes.find(n=>n.area===area&&!n.dead&&dist(n,p)<48);
+if(n)return{name:'Gather',fn:()=>{if(s.energy<2)return msg('Rest at your cottage');s.energy-=2;n.hp-=s.tool;if(n.hp<=0){s[n.type]+=3+Math.floor(s.tool/2);n.dead=600;msg('Collected '+n.type)}save()}};
+return{name:'Explore',fn:()=>msg('Move closer to an object')};
+}
+function attack(e){
+if(e.boss&&(s.kills<10||s.keys.length<3))return msg('Find all keys and defeat ten goblins first');
+e.hp-=weapons[s.weapon][1]+level()-1;
+if(e.hp<=0){e.dead=900;s.coins+=e.boss?75:12;s.xp+=e.boss?100:25;if(e.boss)s.chief=true;else s.kills++;msg(e.boss?'Chief defeated!':'Goblin defeated!');save()}
+}
+function chest(){
+if(s.chest)return msg('Treasure already collected');
+if(s.keys.length<3||s.kills<10||!s.chief)return msg('Complete the mission to unlock this chest');
+s.chest=true;s.coins+=250;s.xp+=100;s.weapon=Math.max(s.weapon,1);save();
+menu('Mission complete!','Green crystal, 250 coins, iron sword and 100 XP awarded.',[]);
+}
+$('act').onclick=()=>{if(!modal&&!cool){nearby().fn();cool=15;save()}};
+$('heal').onclick=()=>{if(s.potions&&s.hp<maxhp()){s.potions--;s.hp=Math.min(maxhp(),s.hp+50);save()}};
+let joy=$('joy'),held=null;
+function move(e){let r=joy.getBoundingClientRect(),x=e.clientX-r.left-r.width/2,y=e.clientY-r.top-r.height/2,k=Math.min(1,35/(Math.hypot(x,y)||1));vx=x*k/35;vy=y*k/35;$('knob').style.transform=`translate(${vx*35}px,${vy*35}px)`}
+joy.onpointerdown=e=>{held=e.pointerId;joy.setPointerCapture(held);move(e)};
+joy.onpointermove=e=>{if(held===e.pointerId)move(e)};
+function stop(){held=null;vx=vy=0;$('knob').style.transform='none'}
+joy.onpointerup=joy.onpointercancel=joy.onlostpointercapture=stop;
+window.addEventListener('blur',()=>{stop();save()});
+function rect(x,y,w,h,color,r=5){g.fillStyle=color;g.beginPath();g.roundRect(x,y,w,h,r);g.fill()}
+function oval(x,y,w,h,color){g.fillStyle=color;g.beginPath();g.ellipse(x,y,w,h,0,0,Math.PI*2);g.fill()}
+function text(t,x,y){g.font='bold 12px system-ui';g.textAlign='center';g.fillStyle='#233c30';g.fillText(t,x,y)}
+function poly(points,color){g.fillStyle=color;g.beginPath();points.forEach(([x,y],i)=>i?g.lineTo(x,y):g.moveTo(x,y));g.closePath();g.fill()}
+function tree(x,y){oval(x,y+4,24,9,'#567844');rect(x-6,y-45,12,48,'#89603b');oval(x-13,y-44,23,24,'#518e48');oval(x+13,y-48,24,25,'#65a454');oval(x,y-65,26,26,'#8cbd63')}
+function person(x,y,enemy,boss=false){oval(x,y,15,6,'#354a3655');rect(x-9,y-12,7,13,'#574938');rect(x+3,y-12,7,13,'#574938');rect(x-13,y-30,26,23,enemy?'#926b45':'#4289b4',8);oval(x,y-39,14,14,enemy?'#8db754':'#edbb89');oval(x-5,y-40,2,2,'#302d24');oval(x+5,y-40,2,2,'#302d24');if(enemy){poly([[x-10,y-45],[x-28,y-52],[x-12,y-32]],'#8db754');poly([[x+10,y-45],[x+28,y-52],[x+12,y-32]],'#8db754')}else{oval(x,y-49,19,5,'#d9b16e');rect(x-11,y-58,22,12,'#d9b16e')}if(boss)poly([[x-14,y-50],[x-17,y-67],[x-6,y-59],[x,y-70],[x+7,y-59],[x+17,y-67],[x+14,y-50]],'#f3cb53')}
+function house(b){let x=b[1],y=b[2];rect(x-44,y-40,88,70,'#ebd2a5');poly([[x-55,y-40],[x,y-84],[x+55,y-40]],b[3]);rect(x-12,y,24,30,'#835737');rect(x-34,y-25,17,19,'#83c4d0');rect(x+18,y-25,17,19,'#83c4d0');text(b[0],x,y-90)}
+function draw(){
+let w=c.clientWidth,h=c.clientHeight;
+if(c.width!==w*2||c.height!==h*2){c.width=w*2;c.height=h*2}
+g.setTransform(2,0,0,2,0,0);
+g.fillStyle='#59b5c8';g.fillRect(0,0,w,h);
+scale=Math.min(w/420,h/360);
+g.save();g.translate(w/2,h/2);g.scale(scale,scale);g.translate(-p.x,-p.y);
+rect(30,35,910,740,'#ddc38c',65);
+rect(50,55,870,700,area==='mine'?'#8d9788':'#a0c873',55);
+rect(70,395,830,55,'#d6c39b',25);
+for(let i=0;i<180;i++){let x=85+i*37%800,y=90+i*83%620;rect(x,y,2,5,'#7ba65a',1)}
+if(area==='village')buildings.forEach(house);
+else{text('Return to village',110,390);rect(65,405,75,25,'#b38b54')}
+if(area==='forest'){
+keys.forEach((k,i)=>{if(!s.keys.includes(i)){oval(k.x,k.y-10,9,9,'#f4cf53');oval(k.x,k.y-10,4,4,'#a39c55');rect(k.x+7,k.y-13,23,6,'#f4cf53');text('Golden key',k.x,k.y-25)}});
+rect(823,585,54,35,'#a46a35');rect(823,577,54,19,'#c78d43');rect(831,578,6,42,'#edc35b');rect(863,578,6,42,'#edc35b');text(s.chest?'Claimed':'Ancient chest',850,570);
+}
+let objects=nodes.filter(n=>n.area===area&&!n.dead).map(n=>({y:n.y,fn:()=>{if(n.type==='wood')tree(n.x,n.y);else{oval(n.x,n.y,24,9,'#567844');poly([[n.x-23,n.y],[n.x-20,n.y-23],[n.x,n.y-34],[n.x+24,n.y-15],[n.x+20,n.y]],'#879b98')}}}));
+if(area==='forest')for(let e of enemies)if(!e.dead&&!(e.boss&&s.chief))objects.push({y:e.y,fn:()=>{person(e.x,e.y,true,e.boss);rect(e.x-23,e.y-77,46,5,'#46543b');rect(e.x-23,e.y-77,46*e.hp/e.max,5,'#d95c49');text(e.boss?'Goblin Chief':'Goblin',e.x,e.y-83)}});
+objects.push({y:p.y,fn:()=>person(p.x,p.y,false)});
+objects.sort((a,b)=>a.y-b.y).forEach(o=>o.fn());g.restore();
+}
+function frame(){
+if(!modal){
+tick++;cool=Math.max(0,cool-1);
+p.x=Math.max(65,Math.min(910,p.x+vx*2.8));
+p.y=Math.max(85,Math.min(740,p.y+vy*2.8));
+for(let n of nodes)if(n.dead&&!--n.dead)n.hp=3;
+if(area==='forest')for(let e of enemies){
+if(e.boss&&(s.chief||s.kills<10||s.keys.length<3))continue;
+if(e.dead){if(!--e.dead)e.hp=e.max;continue}
+let d=dist(e,p);e.cd=Math.max(0,e.cd-1);
+if(p.x>170&&d<170){if(d>30){e.x+=(p.x-e.x)/d*.9;e.y+=(p.y-e.y)/d*.9}else if(!e.cd){e.cd=90;s.hp-=e.boss?10:5;if(s.hp<=0){s.hp=maxhp();s.energy=100;travel('village');msg('Recovered at home. No items lost.');break}}}
+}
+if(tick%300===0){s.wood+=s.workers*3;save()}
+}
+draw();
+$('act').textContent=nearby().name;
+$('hud').textContent=`Level ${level()} | Day ${s.day} | Coins ${s.coins} | HP ${s.hp}/${maxhp()} | Energy ${s.energy} | ${weapons[s.weapon][0]} | Wood ${s.wood} | Stone ${s.stone} | Iron ${s.iron} | Wheat ${s.wheat} | Fish ${s.fish} | Potions ${s.potions}`;
+$('quest').textContent=s.chest?'Mission complete - Green crystal recovered!':s.mission?`Mission: Goblins ${Math.min(s.kills,10)}/10 | Keys ${s.keys.length}/3 | Chief ${s.chief?'Defeated':'Alive'}`:'Mission: Speak to the village elder.';
+requestAnimationFrame(frame);
+}
+frame();
+</script>
+</body>
+</html>
